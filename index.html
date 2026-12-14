@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>30 antes do Instagram</title>
+<style>
+:root{color-scheme:light;--bg:#eef1f8;--fg:#141b34;--ac:#2b3fd6;--acfg:#fff}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#10152a;--fg:#eef1ff;--ac:#ffd23f;--acfg:#10152a}}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:"Avenir Next",system-ui,sans-serif;text-align:center;padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom)}
+h1{font-size:1.8rem;margin:16px 0 0}
+#n{font-size:6.5rem;font-weight:800;line-height:1.1;color:var(--ac);font-variant-numeric:tabular-nums}
+#s{font-size:1.3rem;min-height:3.2em;margin:4px 0}
+video{width:100%;max-height:48vh;transform:scaleX(-1);border-radius:16px;background:#000}
+button{font:inherit;font-weight:700;padding:16px 40px;border:0;border-radius:12px;background:var(--ac);color:var(--acfg);margin:12px}
+</style>
+</head>
+<body>
+<h1 id="t"></h1>
+<div id="n"></div>
+<p id="s">Apoie o celular no chão, fique de lado e apareça de corpo inteiro.</p>
+<video id="v" playsinline muted></video>
+<button id="b">Começar</button>
+<script>
+const META = 30;
+// pontos: ombro 11, cotovelo 13, punho 15, quadril 23, joelho 25, tornozelo 27 (+1 = lado direito)
+// h = tronco na horizontal
+const EXERCICIOS = [
+  {nome:"Flexão", pts:[11,13,15], inicio:(a,h)=>a>150&&h, fim:(a,h)=>a<95&&h, dicas:["Desça","Suba"]},
+  {nome:"Abdominal", pts:[11,23,25], inicio:(a,h)=>a>115&&h, fim:(a,h)=>a<80&&!h, dicas:["Suba","Volte a deitar"]},
+  {nome:"Agachamento", pts:[23,25,27], inicio:(a,h)=>a>155&&!h, fim:(a,h)=>a<100&&!h, dicas:["Agache","Levante"]}
+];
+const $ = id => document.getElementById(id);
+const d = new Date();
+const hoje = d.toLocaleDateString("sv");
+const dia = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5);
+const teste = new URLSearchParams(location.search).get("teste");
+const ex = EXERCICIOS[(teste === null ? dia : Number(teste) || 0) % 3];
+
+let n = 0, fase = 0, suave = null, ultima = 0, quadro = -1, det, audio;
+if (teste === null) {
+  try { const g = JSON.parse(localStorage.getItem("reps")); if (g.d === hoje) n = g.n; } catch {}
+}
+
+function mostrar() {
+  $("t").textContent = ex.nome + (teste === null ? " de hoje" : " (teste)");
+  $("n").textContent = n + "/" + META;
+  if (n >= META) { $("s").textContent = "Meta de hoje cumprida."; $("b").hidden = true; }
+}
+
+function bip() {
+  const o = audio.createOscillator();
+  o.frequency.value = 880;
+  o.connect(audio.destination);
+  o.start();
+  o.stop(audio.currentTime + 0.15);
+}
+
+const angulo = (a, b, c) => {
+  const g = Math.abs(Math.atan2(c.y-b.y, c.x-b.x) - Math.atan2(a.y-b.y, a.x-b.x)) * 180 / Math.PI;
+  return g > 180 ? 360 - g : g;
+};
+
+function analisar(corpo) {
+  if (!corpo) { $("s").textContent = "Não estou te vendo."; return; }
+  const visto = lado => ex.pts.reduce((soma, i) => soma + corpo[i+lado].visibility, 0);
+  const lado = visto(1) > visto(0) ? 1 : 0;
+  const ponto = i => ({x: corpo[i+lado].x * $("v").videoWidth, y: corpo[i+lado].y * $("v").videoHeight});
+  if (ex.pts.some(i => corpo[i+lado].visibility < 0.5)) {
+    $("s").textContent = "Afaste um pouco e apareça por inteiro, de lado.";
+    fase = 0; suave = null;
+    return;
+  }
+  const ombro = ponto(11), quadril = ponto(23);
+  const h = Math.abs(ombro.y - quadril.y) < Math.abs(ombro.x - quadril.x) * 0.7;
+  const a = angulo(...ex.pts.map(ponto));
+  suave = suave === null ? a : (suave + a) / 2;
+
+  if (fase === 0 && ex.inicio(suave, h)) fase = 1;
+  else if (fase === 1 && ex.fim(suave, h)) fase = 2;
+  else if (fase === 2 && ex.inicio(suave, h)) {
+    fase = 1;
+    if (performance.now() - ultima > 800) {
+      ultima = performance.now();
+      n++;
+      bip();
+      if (teste === null) { try { localStorage.setItem("reps", JSON.stringify({d: hoje, n})); } catch {} }
+      mostrar();
+    }
+  }
+  if (n < META) $("s").textContent = fase === 0 ? "Fique na posição inicial." : ex.dicas[fase-1];
+}
+
+function repetir() {
+  if (n >= META) { $("v").srcObject.getTracks().forEach(t => t.stop()); return; }
+  if ($("v").currentTime !== quadro) {
+    quadro = $("v").currentTime;
+    analisar(det.detectForVideo($("v"), performance.now()).landmarks[0]);
+  }
+  requestAnimationFrame(repetir);
+}
+
+$("b").onclick = async () => {
+  $("b").disabled = true;
+  $("s").textContent = "Carregando…";
+  audio = new AudioContext();
+  try {
+    const base = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+    const {PoseLandmarker, FilesetResolver} = await import(base + "/vision_bundle.mjs");
+    $("v").srcObject = await navigator.mediaDevices.getUserMedia({video: {facingMode: "user"}});
+    await $("v").play();
+    det = await PoseLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(base + "/wasm"), {
+      baseOptions: {modelAssetPath: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task"},
+      runningMode: "VIDEO"
+    });
+    navigator.wakeLock?.request("screen").catch(() => {});
+    $("b").hidden = true;
+    repetir();
+  } catch (e) {
+    $("s").textContent = "Não consegui iniciar: " + e.message + ". Confira a internet e a permissão da câmera.";
+    $("b").disabled = false;
+  }
+};
+mostrar();
+</script>
+</body>
+</html>
